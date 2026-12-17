@@ -1,0 +1,11 @@
+.prediction-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.prediction-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.prediction-controls > * { max-width: 100%; }
+.prediction-controls .ant-typography { overflow-wrap: anywhere; }
+@media (max-width: 575px) {
+  .prediction-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .prediction-controls > :not(button), .prediction-controls > .ant-btn-loading { grid-column: 1 / -1; }
+  .prediction-controls .ant-space { width: 100%; }
+  .prediction-controls .ant-btn { padding-inline: 6px; }
+  #lstm-summary .ant-table-expanded-row .ant-table { margin: 0; }
+}

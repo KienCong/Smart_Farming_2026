@@ -1,0 +1,36 @@
+{
+  "features": [
+    "Temperature",
+    "RH",
+    "Rain",
+    "Radiation",
+    "Wind"
+  ],
+  "lookback": 48,
+  "horizon": 1,
+  "units": [
+    64,
+    32
+  ],
+  "mean_nasa": [
+    23.46070098876953,
+    83.80070495605469,
+    0.2092045098543167,
+    0.5801258087158203,
+    1.763192057609558
+  ],
+  "std_nasa": [
+    6.157830715179443,
+    13.451859474182129,
+    0.5973777174949646,
+    0.8504067659378052,
+    1.0399137735366821
+  ],
+  "pretrain_end": "2025-01-22 09:00:00",
+  "dropout": 0.2,
+  "recurrent_dropout": 0.1,
+  "time_audit": "NASA dùng dữ liệu đến 2025-01-22 09:00:00, vượt mốc train trạm. Đánh giá hồi cứu.",
+  "train_end": "2023-08-31 23:00:00",
+  "validation_end": "2023-09-30 23:00:00",
+  "best_strategy": "full"
+}
