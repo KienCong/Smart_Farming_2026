@@ -15,7 +15,9 @@ public class IrrigationSchedule {
         DONE,
         CANCELLED,
         FAILED,
-        NO_ACK
+        NO_ACK,
+        /** Pi đã nhận lệnh nhưng chưa xác nhận bơm bật/tắt (hoặc chưa xác nhận đã dừng). */
+        UNKNOWN_PUMP_STATUS
     }
 
     @Id
@@ -24,7 +26,7 @@ public class IrrigationSchedule {
     private String fieldId;
     private Integer valveId;
     private Date scheduledTime;
-    private Integer durationSeconds;
+    private Double durationSeconds;
     private Double amount;
     private String userName;
     private Status status;
@@ -34,6 +36,16 @@ public class IrrigationSchedule {
     private Date startedAt;
     private Date finishedAt;
     private String errorMessage;
+    private Integer pumpStatusCode;
+    private String pumpStatusDescription;
+
+    // --- theo dõi gửi lệnh / retry ---
+    private int sendAttempts;      // số lần đã publish lệnh bật
+    private Date lastSentAt;       // lần publish lệnh bật gần nhất
+    private Date receivedAt;       // Pi báo đã nhận lệnh (field/fieldN/cmd/received)
+    private Date stopRequestedAt;  // người dùng bấm dừng
+    private Date lastStopSentAt;   // lần publish lệnh tắt gần nhất
+    private int stopAttempts;      // số lần đã publish lệnh tắt
 
     public IrrigationSchedule() {
     }
@@ -50,8 +62,8 @@ public class IrrigationSchedule {
     public Date getScheduledTime() { return scheduledTime; }
     public void setScheduledTime(Date scheduledTime) { this.scheduledTime = scheduledTime; }
 
-    public Integer getDurationSeconds() { return durationSeconds; }
-    public void setDurationSeconds(Integer durationSeconds) { this.durationSeconds = durationSeconds; }
+    public Double getDurationSeconds() { return durationSeconds; }
+    public void setDurationSeconds(Double durationSeconds) { this.durationSeconds = durationSeconds; }
 
     public Double getAmount() { return amount; }
     public void setAmount(Double amount) { this.amount = amount; }
@@ -77,6 +89,27 @@ public class IrrigationSchedule {
     public Date getFinishedAt() { return finishedAt; }
     public void setFinishedAt(Date finishedAt) { this.finishedAt = finishedAt; }
 
+    public Integer getPumpStatusCode(){return pumpStatusCode;} public void setPumpStatusCode(Integer v){pumpStatusCode=v;}
+    public String getPumpStatusDescription(){return pumpStatusDescription;} public void setPumpStatusDescription(String v){pumpStatusDescription=v;}
+
     public String getErrorMessage() { return errorMessage; }
     public void setErrorMessage(String errorMessage) { this.errorMessage = errorMessage; }
+
+    public int getSendAttempts() { return sendAttempts; }
+    public void setSendAttempts(int sendAttempts) { this.sendAttempts = sendAttempts; }
+
+    public Date getLastSentAt() { return lastSentAt; }
+    public void setLastSentAt(Date lastSentAt) { this.lastSentAt = lastSentAt; }
+
+    public Date getReceivedAt() { return receivedAt; }
+    public void setReceivedAt(Date receivedAt) { this.receivedAt = receivedAt; }
+
+    public Date getStopRequestedAt() { return stopRequestedAt; }
+    public void setStopRequestedAt(Date stopRequestedAt) { this.stopRequestedAt = stopRequestedAt; }
+
+    public Date getLastStopSentAt() { return lastStopSentAt; }
+    public void setLastStopSentAt(Date lastStopSentAt) { this.lastStopSentAt = lastStopSentAt; }
+
+    public int getStopAttempts() { return stopAttempts; }
+    public void setStopAttempts(int stopAttempts) { this.stopAttempts = stopAttempts; }
 }

@@ -183,7 +183,7 @@ const FieldModal = ({ open, onCancel, onSubmit, initialData }) => {
               label="Diện tích (m²)"
               rules={[{ required: true, message: 'Vui lòng nhập diện tích!' }]}
             >
-              <InputNumber style={{ width: '100%' }} min={0} step={0.1} />
+              <InputNumber style={{ width: '100%' }} min={0.01} max={42949672.95} step={0.1} precision={2} />
             </Form.Item>
           </Col>
         </Row>
@@ -251,17 +251,17 @@ const FieldModal = ({ open, onCancel, onSubmit, initialData }) => {
         <Row gutter={16}>
           <Col xs={24} sm={8}>
             <Form.Item name="fieldCapacity" label="Field Capacity (%)">
-              <InputNumber style={{ width: '100%' }} min={0} max={100} step={1} placeholder="60" />
+              <InputNumber style={{ width: '100%' }} min={0.01} max={100} step={1} precision={2} placeholder="60" />
             </Form.Item>
           </Col>
           <Col xs={24} sm={8}>
             <Form.Item name="distanceBetweenRow" label="Khoảng cách hàng (m)">
-              <InputNumber style={{ width: '100%' }} min={0} step={0.1} />
+              <InputNumber style={{ width: '100%' }} min={0.01} max={655.35} step={0.1} precision={2} />
             </Form.Item>
           </Col>
           <Col xs={24} sm={8}>
             <Form.Item name="distanceBetweenHole" label="Khoảng cách lỗ (m)">
-              <InputNumber style={{ width: '100%' }} min={0} step={0.1} />
+              <InputNumber style={{ width: '100%' }} min={0.01} max={655.35} step={0.1} precision={2} />
             </Form.Item>
           </Col>
         </Row>
@@ -269,17 +269,17 @@ const FieldModal = ({ open, onCancel, onSubmit, initialData }) => {
         <Row gutter={16}>
           <Col xs={24} sm={8}>
             <Form.Item name="numberOfHoles" label="Tổng số lỗ tưới">
-              <InputNumber style={{ width: '100%' }} min={0} precision={0} />
+              <InputNumber style={{ width: '100%' }} min={1} max={65535} precision={0} />
             </Form.Item>
           </Col>
           <Col xs={24} sm={8}>
             <Form.Item name="dripRate" label="Tốc độ nhỏ giọt (L/h)">
-              <InputNumber style={{ width: '100%' }} min={0} step={0.5} />
+              <InputNumber style={{ width: '100%' }} min={0.01} max={655.35} step={0.5} precision={2} />
             </Form.Item>
           </Col>
           <Col xs={24} sm={8}>
             <Form.Item name="fertilizationLevel" label="Mức độ phân bón">
-              <InputNumber style={{ width: '100%' }} min={0} step={0.1} />
+              <InputNumber style={{ width: '100%' }} min={0} max={655.35} step={0.1} precision={2} />
             </Form.Item>
           </Col>
         </Row>

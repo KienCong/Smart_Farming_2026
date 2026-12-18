@@ -19,6 +19,13 @@ public class IrrigationHistory {
 
     private Double amount;
     private Double duration;
+    private String source = "WEB"; // WEB, FALLBACK, FALLBACK2
+    private String commandId;
+    private Integer pump;
+    private Integer action;
+    private Integer status;
+    private Date startAt;
+    private Date endAt;
 
     public IrrigationHistory() {
     }
@@ -91,6 +98,14 @@ public class IrrigationHistory {
     public void setAmount(Double amount) {
         this.amount = amount;
     }
+
+    public String getSource(){return source;} public void setSource(String v){source=v;}
+    public String getCommandId(){return commandId;} public void setCommandId(String v){commandId=v;}
+    public Integer getPump(){return pump;} public void setPump(Integer v){pump=v;}
+    public Integer getAction(){return action;} public void setAction(Integer v){action=v;}
+    public Integer getStatus(){return status;} public void setStatus(Integer v){status=v;}
+    public Date getStartAt(){return startAt;} public void setStartAt(Date v){startAt=v;}
+    public Date getEndAt(){return endAt;} public void setEndAt(Date v){endAt=v;}
 
     public Double getDuration() {
         return duration;

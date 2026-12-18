@@ -12,6 +12,10 @@ public interface IrrigationHistoryRepository extends MongoRepository<IrrigationH
 
     List<IrrigationHistory> findByFieldIdAndCropStartTimeOrderByTimeDesc(String fieldId, Date cropStartTime);
 
+    java.util.Optional<IrrigationHistory> findFirstByFieldIdAndSourceAndEndAtIsNullOrderByStartAtDesc(String fieldId, String source);
+
+    java.util.Optional<IrrigationHistory> findFirstByCommandId(String commandId);
+
     void deleteByFieldId(String fieldId);
 
     void deleteByFieldIdAndCropStartTime(String fieldId, Date cropStartTime);

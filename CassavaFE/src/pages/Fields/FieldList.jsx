@@ -109,7 +109,16 @@ const FieldList = () => {
       fetchFields();         // Load lại danh sách mới từ Server
      } catch(error) {
       console.error("Lỗi khi lưu dữ liệu:", error);
-      message.error("Không thể lưu dữ liệu. Vui lòng kiểm tra lại!");
+      const status = error?.response?.status;
+      if (status === 504 || status === 502) {
+        message.error("Lưu không thành công: Pi không xác nhận thông số / chế độ. Đã giữ nguyên cấu hình cũ.");
+      } else if (status === 409) {
+        message.error("Đang chờ Pi xác nhận lần gửi trước, vui lòng thử lại sau vài giây.");
+      } else if (status === 400) {
+        message.error("Thông số không hợp lệ để gửi xuống Pi (kiểm tra khoảng giá trị và van bơm).");
+      } else {
+        message.error("Không thể lưu dữ liệu. Vui lòng kiểm tra lại!");
+      }
      } finally {
       setLoading(false);
     }

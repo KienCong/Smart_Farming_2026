@@ -1,10 +1,6 @@
 package com.example.demo.service.Mongo;
 
-import com.example.demo.entity.MongoEntity.Field;
 import com.example.demo.entity.MongoEntity.IrrigationSchedule;
-import com.example.demo.entity.MongoEntity.IrrigationSchedule.Status;
-import com.example.demo.mqtt.MqttCommandPublisher;
-import com.example.demo.repositories.mongo.FieldMongoRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -15,68 +11,70 @@ import org.springframework.stereotype.Component;
 import java.util.Date;
 import java.util.List;
 
+/**
+ * Quét mỗi 10 giây:
+ *  1. lịch PENDING đến hạn  → publish lệnh bật (hoặc mô phỏng / báo bơm bận)
+ *  2. lịch SENT             → gửi lại lệnh / kết thúc khi quá duration/2
+ *     lịch RUNNING đang dừng → gửi lại lệnh tắt
+ *  3. lịch RUNNING hết thời lượng → DONE
+ * Toàn bộ logic trạng thái nằm trong IrrigationScheduleService (synchronized).
+ */
 @Component
 public class IrrigationScheduleScheduler {
 
     private static final Logger log = LoggerFactory.getLogger(IrrigationScheduleScheduler.class);
 
+    @Value("${app.schedulers.enabled:true}")
+    private boolean schedulersEnabled;
+
     @Autowired
     private IrrigationScheduleService scheduleService;
 
-    @Autowired
-    private FieldMongoRepository fieldRepository;
-
-    @Autowired
-    private MqttCommandPublisher publisher;
-
-    @Value("${mqtt.operation.ack-timeout-seconds:60}")
-    private long ackTimeoutSeconds;
-
-    @Scheduled(fixedDelay = 15_000L)
+    @Scheduled(fixedDelay = 10_000L)
     public void publishDueSchedules() {
-        Date now = new Date();
-        List<IrrigationSchedule> due = scheduleService.getDuePending(now);
+        if (!schedulersEnabled) return;
+        List<IrrigationSchedule> due = scheduleService.getDuePending(new Date());
         for (IrrigationSchedule s : due) {
-            Field field = fieldRepository.findById(s.getFieldId()).orElse(null);
-            if (field == null) continue;
-
-            if ("SIMULATION".equalsIgnoreCase(field.getMode())) {
-                scheduleService.updateStatus(s.getId(), Status.RUNNING, null);
-                log.info("Schedule {} (SIMULATION) → RUNNING (no MQTT)", s.getId());
-                continue;
-            }
-
             try {
-                publisher.publishOpenTimed(s.getFieldId(), s.getValveId(), s.getId(), s.getDurationSeconds());
-                scheduleService.markSent(s.getId());
+                scheduleService.dispatchOpen(s.getId());
             } catch (Exception e) {
-                log.warn("Publish schedule {} failed: {}", s.getId(), e.getMessage());
+                log.warn("dispatch schedule {} lỗi: {}", s.getId(), e.getMessage());
             }
         }
     }
 
-    @Scheduled(fixedDelay = 15_000L)
+    @Scheduled(fixedDelay = 10_000L)
+    public void processInFlight() {
+        if (!schedulersEnabled) return;
+        for (IrrigationSchedule s : scheduleService.getSent()) {
+            try {
+                scheduleService.processSent(s.getId());
+            } catch (Exception e) {
+                log.warn("processSent {} lỗi: {}", s.getId(), e.getMessage());
+            }
+        }
+        for (IrrigationSchedule s : scheduleService.getRunning()) {
+            if (s.getStopRequestedAt() == null) continue;
+            try {
+                scheduleService.processStop(s.getId());
+            } catch (Exception e) {
+                log.warn("processStop {} lỗi: {}", s.getId(), e.getMessage());
+            }
+        }
+    }
+
+    @Scheduled(fixedDelay = 10_000L)
     public void completeRunningSimulations() {
+        if (!schedulersEnabled) return;
         long nowMs = System.currentTimeMillis();
         List<IrrigationSchedule> running = scheduleService.getRunning();
         for (IrrigationSchedule s : running) {
             if (s.getStartedAt() == null || s.getDurationSeconds() == null) continue;
-            long finishMs = s.getStartedAt().getTime() + s.getDurationSeconds() * 1000L;
+            long finishMs = s.getStartedAt().getTime() + (long) (s.getDurationSeconds() * 1000);
             if (nowMs < finishMs) continue;
 
             scheduleService.markDoneAndRecord(s.getId());
-            log.info("Schedule {} (SIMULATION) RUNNING → DONE", s.getId());
-        }
-    }
-
-    @Scheduled(fixedDelay = 30_000L)
-    public void markStaleAsNoAck() {
-        Date cutoff = new Date(System.currentTimeMillis() - ackTimeoutSeconds * 1000L);
-        List<IrrigationSchedule> stale = scheduleService.getStaleSent(cutoff);
-        for (IrrigationSchedule s : stale) {
-            scheduleService.updateStatus(s.getId(), Status.NO_ACK,
-                    "Edge không phản hồi sau " + ackTimeoutSeconds + "s");
-            log.warn("Schedule {} → NO_ACK (sentAt={})", s.getId(), s.getSentAt());
+            log.info("Schedule {} RUNNING → DONE (startedAt + duration elapsed)", s.getId());
         }
     }
 }

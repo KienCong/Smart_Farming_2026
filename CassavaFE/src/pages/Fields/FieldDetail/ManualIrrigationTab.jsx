@@ -14,12 +14,13 @@ const { confirm } = Modal;
 
 const STATUS_META = {
   PENDING:   { color: 'blue',     label: 'Chờ gửi' },
-  SENT:      { color: 'cyan',     label: 'Đã gửi edge' },
+  SENT:      { color: 'cyan',     label: 'đã gửi, chờ ACK' },
   RUNNING:   { color: 'gold',     label: 'Đang tưới' },
   DONE:      { color: 'green',    label: 'Hoàn tất' },
   CANCELLED: { color: 'default',  label: 'Đã hủy' },
   FAILED:    { color: 'red',      label: 'Thất bại' },
   NO_ACK:    { color: 'volcano',  label: 'Không phản hồi' },
+  UNKNOWN_PUMP_STATUS: { color: 'orange', label: 'Chưa rõ trạng thái bơm' },
 };
 
 const ManualIrrigationTab = ({ fieldId, fieldName, fieldMode = 'OPERATION' }) => {
@@ -39,23 +40,62 @@ const ManualIrrigationTab = ({ fieldId, fieldName, fieldMode = 'OPERATION' }) =>
     }
   })();
 
-  const loadSchedules = useCallback(async () => {
+  const loadSchedules = useCallback(async (silent = false) => {
     if (!fieldId) return;
-    setLoading(true);
+    if (!silent) setLoading(true);
     try {
       const res = await fieldService.get('/irrigation-schedule', { params: { fieldId } });
       setSchedules(res.data || []);
     } catch (err) {
       console.error(err);
-      message.error('Không tải được danh sách lịch tưới');
+      if (!silent) message.error('Không tải được danh sách lịch tưới');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [fieldId]);
 
   useEffect(() => {
     loadSchedules();
   }, [loadSchedules]);
+
+  // ---- Realtime: server đẩy trạng thái lịch tưới qua SSE, không cần bấm "Làm mới" ----
+  const [live, setLive] = useState(false);
+
+  useEffect(() => {
+    if (!fieldId || typeof EventSource === 'undefined') return undefined;
+    const url = `${fieldService.defaults.baseURL}/irrigation-schedule/stream?fieldId=${encodeURIComponent(fieldId)}`;
+    const es = new EventSource(url);
+
+    // Mỗi lần (kết nối lại) mở được luồng: tải lại danh sách để không lỡ event trong lúc mất kết nối
+    es.onopen = () => {
+      setLive(true);
+      loadSchedules(true);
+    };
+    es.addEventListener('schedule', (e) => {
+      try {
+        const updated = JSON.parse(e.data);
+        setSchedules((prev) => {
+          const i = prev.findIndex((x) => x.id === updated.id);
+          if (i === -1) return [...prev, updated];
+          const next = [...prev];
+          next[i] = updated;
+          return next;
+        });
+      } catch (err) {
+        console.error('Bad schedule event', err);
+      }
+    });
+    es.onerror = () => setLive(false); // EventSource tự kết nối lại
+
+    return () => es.close();
+  }, [fieldId, loadSchedules]);
+
+  // Phòng khi luồng realtime bị chặn (proxy...): chỉ khi mất kết nối mới hỏi lại định kỳ
+  useEffect(() => {
+    if (live || !fieldId) return undefined;
+    const t = setInterval(() => loadSchedules(true), 10000);
+    return () => clearInterval(t);
+  }, [live, fieldId, loadSchedules]);
 
   const submitSchedule = async (whenDayjs) => {
     if (!whenDayjs) {
@@ -75,8 +115,12 @@ const ManualIrrigationTab = ({ fieldId, fieldName, fieldMode = 'OPERATION' }) =>
       message.success('Đã tạo lịch tưới');
       loadSchedules();
     } catch (err) {
-      const msg = err?.response?.data?.message || err?.response?.data || err.message;
-      message.error('Tạo lịch thất bại: ' + msg);
+      if (err?.response?.status === 409) {
+        message.error('Bơm đang bận (đang có lệnh tưới khác). Vui lòng thử lại sau.');
+      } else {
+        const msg = err?.response?.data?.message || err?.response?.data || err.message;
+        message.error('Tạo lịch thất bại: ' + msg);
+      }
     } finally {
       setSubmitting(false);
     }
@@ -129,18 +173,29 @@ const ManualIrrigationTab = ({ fieldId, fieldName, fieldMode = 'OPERATION' }) =>
     }
   };
 
+  const stopSchedule = async (id) => {
+    try {
+      await fieldService.put(`/irrigation-schedule/${id}/stop`);
+      message.success('Đã gửi lệnh dừng tưới');
+      loadSchedules();
+    } catch (err) {
+      const msg = err?.response?.data?.message || err?.response?.data || err.message;
+      message.error('Dừng tưới thất bại: ' + msg);
+    }
+  };
+
   const columns = [
     {
       title: 'Thời điểm',
       dataIndex: 'scheduledTime',
       render: (v) => v ? dayjs(v).format('DD/MM/YYYY HH:mm') : '—',
       sorter: (a, b) => new Date(a.scheduledTime) - new Date(b.scheduledTime),
-      defaultSortOrder: 'ascend',
+      defaultSortOrder: 'descend',
     },
     {
       title: 'Thời lượng',
       dataIndex: 'durationSeconds',
-      render: (v) => v ? `${Math.round(v / 60)} phút` : '—',
+      render: (v) => v ? `${(v / 60).toFixed(1)} phút` : '—',
       width: 110,
     },
     {
@@ -153,7 +208,13 @@ const ManualIrrigationTab = ({ fieldId, fieldName, fieldMode = 'OPERATION' }) =>
       title: 'Trạng thái',
       dataIndex: 'status',
       render: (s, row) => {
-        const meta = STATUS_META[s] || { color: 'default', label: s || '—' };
+        const baseMeta = STATUS_META[s] || { color: 'default', label: s || '—' };
+        // RUNNING + đã bấm dừng = đang chờ Pi xác nhận tắt bơm
+                const meta = (s === 'RUNNING' && row.stopRequestedAt)
+          ? { color: 'orange', label: 'Đang dừng…' }
+          : (s === 'SENT' && row.receivedAt)
+            ? { color: 'geekblue', label: 'Pi đã nhận, chờ bơm bật' }
+            : baseMeta;
         const tip = [];
         if (row.sentAt)     tip.push(`Gửi edge: ${dayjs(row.sentAt).format('DD/MM HH:mm:ss')}`);
         if (row.startedAt)  tip.push(`Bắt đầu: ${dayjs(row.startedAt).format('DD/MM HH:mm:ss')}`);
@@ -173,16 +234,29 @@ const ManualIrrigationTab = ({ fieldId, fieldName, fieldMode = 'OPERATION' }) =>
       title: '',
       key: 'actions',
       width: 110,
-      render: (_, row) => row.status === 'PENDING' ? (
-        <Popconfirm
-          title="Hủy lịch này?"
-          okText="Hủy lịch"
-          cancelText="Không"
-          onConfirm={() => cancelSchedule(row.id)}
-        >
-          <Button danger size="small">Hủy</Button>
-        </Popconfirm>
-      ) : null,
+      render: (_, row) => {
+        if (row.status === 'PENDING') return (
+          <Popconfirm
+            title="Hủy lịch này?"
+            okText="Hủy lịch"
+            cancelText="Không"
+            onConfirm={() => cancelSchedule(row.id)}
+          >
+            <Button danger size="small">Hủy</Button>
+          </Popconfirm>
+        );
+        if (row.status === 'RUNNING' && !row.stopRequestedAt) return (
+          <Popconfirm
+            title="Dừng tưới ruộng này?"
+            okText="Dừng"
+            cancelText="Không"
+            onConfirm={() => stopSchedule(row.id)}
+          >
+            <Button danger size="small">Dừng</Button>
+          </Popconfirm>
+        );
+        return null;
+      },
     },
   ];
 
@@ -213,7 +287,8 @@ const ManualIrrigationTab = ({ fieldId, fieldName, fieldMode = 'OPERATION' }) =>
               </Form.Item>
               <Form.Item label="Thời gian tưới (phút)">
                 <InputNumber
-                  min={1}
+                  min={0.1}
+                  step={0.5}
                   value={durationMinutes}
                   onChange={setDurationMinutes}
                   style={{ width: '100%' }}
@@ -249,12 +324,19 @@ const ManualIrrigationTab = ({ fieldId, fieldName, fieldMode = 'OPERATION' }) =>
 
         <Col xs={24} md={14}>
           <Card
-            title="Danh sách lịch tưới"
+            title={
+              <span>
+                Danh sách lịch tưới{' '}
+                <Tag color={live ? 'green' : 'orange'} style={{ marginLeft: 8 }}>
+                  {live ? 'Trực tiếp' : 'Đang kết nối lại…'}
+                </Tag>
+              </span>
+            }
             extra={
               <Button
                 size="small"
                 icon={<ReloadOutlined />}
-                onClick={loadSchedules}
+                onClick={() => loadSchedules()}
                 loading={loading}
               >
                 Làm mới

@@ -11,6 +11,7 @@ import DiseaseTab from './DiseaseTab';
 import SimulationDashboard from '../components/SimulationDashboard';
 import fieldService from '../../../services/fieldService';
 import ManualIrrigationTab from './ManualIrrigationTab';
+import SensorStatusTab from './SensorStatusTab';
 const { Title } = Typography;
 
 const FieldDetailIndex = () => {
@@ -37,13 +38,15 @@ const FieldDetailIndex = () => {
       label: 'Dự đoán sản lượng',
       children: <SimulationDashboard fieldId={id} fieldName={fieldName} />
     }] : []),
-    ...(isAuto === false ? [{
+    // Ruộng auto vẫn cho người dùng can thiệp bằng "Tưới ngay" / đặt lịch tay
+    ...(isAuto === true || isAuto === false ? [{
       key: '2-manual',
       label: 'Cài đặt tưới tay',
       children: <ManualIrrigationTab fieldId={id} fieldName={fieldName} fieldMode={fieldMode} />
     }] : []),
     { key: '3', label: 'Lịch sử tưới', children: <HistoryTab fieldId={id} />},
     { key: '4', label: 'Tình trạng bệnh', children: <DiseaseTab /> },
+    { key: '5', label: 'Trạng thái cảm biến', children: <SensorStatusTab /> },
   ];
 
   const modeTag = fieldMode === 'OPERATION'

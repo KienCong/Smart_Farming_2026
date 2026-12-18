@@ -47,6 +47,12 @@ public class FieldMongoService {
     private FieldSensorService fieldSensorService;
 
     @Autowired
+    private FieldModeSyncService modeSyncService;
+
+    @Autowired
+    private FieldParaSyncService paraSyncService;
+
+    @Autowired
     private com.example.demo.repositories.mongo.FieldSensorRepository fieldSensorRepository;
 
     // ========================
@@ -203,6 +209,22 @@ public class FieldMongoService {
             throw new RuntimeException("Cánh đồng phải thuộc một nhóm (groupId) hợp lệ");
         }
 
+        // Ruộng OPERATION: lưu là gửi xuống Pi, theo thứ tự
+        //   1) Field/FieldN/para  (thông số, chờ para/ACK)
+        //   2) field/type         (auto/manual, chỉ khi người dùng đổi công tắc, chờ type/ACK)
+        // Thiếu ACK ở bước nào thì từ chối toàn bộ lần cập nhật (DB giữ nguyên). Ruộng Mô phỏng: không gửi gì.
+        if ("OPERATION".equalsIgnoreCase(normalizeMode(newData.getMode()))) {
+            Integer valve = newData.getValveId() != null ? newData.getValveId() : old.getValveId();
+            if (valve == null || valve < 1 || valve > 4) {
+                throw new RuntimeException("Cánh đồng chưa được gán van bơm hợp lệ (1-4) để gửi thông số xuống thiết bị");
+            }
+            newData.setValveId(valve);
+            paraSyncService.sendAndWait(valve, newData);
+            if (old.isAutoIrrigation() != newData.isAutoIrrigation()) {
+                newData.setAutoIrrigation(modeSyncService.changeAndWait(valve, newData.isAutoIrrigation()));
+            }
+        }
+
         old.setIdUser(newData.getIdUser());
         old.setGroupId(newData.getGroupId());
         old.setName(newData.getName());
@@ -257,6 +279,12 @@ public class FieldMongoService {
 
         if (startTime != null && endTime != null && endTime.before(startTime)) {
             throw new IllegalArgumentException("Ngày kết thúc vụ không được trước ngày bắt đầu");
+        }
+
+        // Ruộng OPERATION: Pi phải biết ngày bắt đầu / kết thúc vụ mới (không có ACK thì không đổi vụ).
+        Integer valve = field.getValveId();
+        if ("OPERATION".equalsIgnoreCase(field.getMode()) && valve != null && valve >= 1 && valve <= 4) {
+            paraSyncService.sendAndWait(valve, field, startTime != null ? startTime : new Date(), endTime);
         }
 
         // Giữ nguyên lịch sử của các vụ trước.

@@ -71,6 +71,12 @@ const HistoryTab = ({ fieldId = 'fieldTest' }) => {
       render: (text) => <b>{text === 'admin' ? 'Hệ thống' : text}</b>,
     },
     {
+      title: 'Nguồn tưới',
+      dataIndex: 'source',
+      key: 'source',
+      render: (v) => <Tag color={v === 'FALLBACK2' ? 'purple' : v === 'FALLBACK' ? 'orange' : 'blue'}>{v || 'WEB'}</Tag>,
+    },
+    {
       title: 'Thời gian bắt đầu',
       dataIndex: 'time',
       key: 'time',
@@ -82,6 +88,12 @@ const HistoryTab = ({ fieldId = 'fieldTest' }) => {
       dataIndex: 'amount',
       key: 'amount',
       render: (val) => (val ? val.toFixed(2) : '0'),
+    },
+    {
+      title: 'Trạng thái bơm',
+      dataIndex: 'status',
+      key: 'status',
+      render: (v, r) => r.source && r.source !== 'WEB' ? (r.endAt ? <Tag color="success">Đã kết thúc</Tag> : <Tag color="processing">Đang tưới</Tag>) : '—',
     },
     {
       title: 'Thời gian tưới (Phút)',

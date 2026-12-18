@@ -30,6 +30,8 @@ public class MqttConfig {
     public MqttClient operationMqttClient() {
         try {
             MqttClient client = new MqttClient(brokerUrl, clientId, new MemoryPersistence());
+            // Không để publish/subscribe chờ vô hạn nếu broker không phản hồi (tránh treo scheduler)
+            client.setTimeToWait(5000);
 
             MqttConnectOptions opts = new MqttConnectOptions();
             opts.setAutomaticReconnect(true);
