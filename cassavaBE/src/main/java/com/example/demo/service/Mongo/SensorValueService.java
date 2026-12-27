@@ -1,11 +1,15 @@
 package com.example.demo.service.Mongo;
 
+import org.springframework.data.domain.Sort;
+import org.springframework.data.mongodb.core.query.Query;
 import com.example.demo.entity.MongoEntity.SensorValue;
 
+import com.example.demo.repositories.mongo.FieldGroupRepository;
 import com.example.demo.repositories.mongo.SensorValueRepository;
 import com.mongodb.BasicDBObject;
 import org.bson.Document;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.aggregation.*;
 import org.springframework.data.mongodb.core.query.Criteria;
@@ -13,7 +17,11 @@ import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.Arrays;
+import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 @Service
@@ -22,13 +30,131 @@ public class SensorValueService {
     private SensorValueRepository repository;
     @Autowired
     private MongoTemplate mongoTemplate;
+    @Autowired
+    private FieldGroupRepository groupRepository;
+
+    /** Số bản ghi Pi3 tối đa nạp cho mỗi lần đọc (mới nhất trước); 5000 bản ≈ 17 ngày dữ liệu 5 phút/lần. */
+    private static final int PI3_MAX_ROWS = 5000;
+
+    /**
+     * Nhóm có nhận trạm thời tiết Pi3 hay không: id khớp mqtt.sensor.weather-group-id,
+     * hoặc tên nhóm khớp giá trị đó, hoặc là nhóm tên "Default Group" (id của nhóm này do Mongo tự sinh, không phải "default").
+     */
+    private boolean isWeatherGroup(String groupId) {
+        if (groupId == null) return false;
+        if (groupId.equals(weatherGroupId)) return true;
+        return groupRepository.findById(groupId)
+                .map(g -> g.getName() != null
+                        && (g.getName().equalsIgnoreCase(weatherGroupId) || g.getName().equalsIgnoreCase("Default Group")))
+                .orElse(false);
+    }
+
+    // Pi3 Pub publishes one shared Weather station stream. Its raw Mongo documents
+    // do not carry groupId, so assign them only to the configured shared weather group.
+    @Value("${mqtt.sensor.weather-group-id:default}")
+    private String weatherGroupId;
     public List<SensorValue> getHistory(String fieldId, String sensorId) {
         return repository.findByFieldIdAndSensorIdOrderByTimeDesc(fieldId, sensorId);
     }
 
     public List<SensorValue> getGroupHistory(String groupId, String sensorId) {
-        return repository.findByGroupIdAndSensorIdOrderByTimeDesc(groupId, sensorId);
+        List<SensorValue> result = new java.util.ArrayList<>(
+                repository.findByGroupIdAndSensorIdOrderByTimeDesc(groupId, sensorId));
+
+        // New Pi3 Pub Mongo format: one document per weather message, e.g.
+        // {_id: "Weather_100", Id: "Weather_100", Temp, Humid, Rai, Rad,
+        //  "Wind speed", Tms, Datetime, ...}. Unlike the legacy normalized
+        // sensor_value format, these documents have no groupId/sensorId/value.
+        // The shared station is therefore visible only in weatherGroupId.
+        if (isWeatherSensor(sensorId) && isWeatherGroup(groupId)) {
+            // Chỉ lọc theo _id (có index) và chỉ lấy các bản ghi mới nhất, tránh quét cả 500K+ bản ghi sensor_value.
+            Query q = Query.query(Criteria.where("_id").regex("^Weather_"));
+            q.with(Sort.by(Sort.Direction.DESC, "Tms")).limit(PI3_MAX_ROWS);
+            List<Document> rawRows = mongoTemplate.find(q, Document.class, "sensor_value");
+            for (Document raw : rawRows) {
+                Double value = weatherValue(raw, sensorId);
+                Date time = weatherTime(raw);
+                if (value == null || time == null) continue;
+                SensorValue point = SensorValue.forGroup(groupId, sensorId, value, time);
+                point.setSource("pi3-pub");
+                result.add(point);
+            }
+        }
+
+        // Merge legacy and Pi3 Pub records, newest first. Avoid duplicate points
+        // when a migration has already materialized the same timestamp/sensor.
+        Map<Long, SensorValue> byTime = new java.util.TreeMap<>(java.util.Comparator.reverseOrder());
+        for (SensorValue point : result) {
+            if (point.getTime() != null) byTime.putIfAbsent(point.getTime().getTime(), point);
+        }
+        return new java.util.ArrayList<>(byTime.values());
     }
+
+    private boolean isWeatherSensor(String sensorId) {
+        return WEATHER_SENSORS.contains(sensorId);
+    }
+
+    private Double weatherValue(Document d, String sensorId) {
+        String field;
+        switch (sensorId) {
+            case "temperature": field = "Temp"; break;
+            case "relativeHumidity": field = "Humid"; break;
+            case "rain": field = "Rai"; break;
+            case "radiation": field = "Rad"; break;
+            case "wind": field = "Wind speed"; break;
+            default: return null;
+        }
+        Object value = d.get(field);
+        return value instanceof Number ? ((Number) value).doubleValue() : null;
+    }
+
+    private Date weatherTime(Document d) {
+        Object tms = d.get("Tms");
+        if (tms instanceof Number) return new Date(((Number) tms).longValue());
+        Object arrival = d.get("ArrivalTms");
+        if (arrival instanceof Number) return new Date(((Number) arrival).longValue());
+        Object datetime = d.get("Datetime");
+        if (datetime != null) {
+            try {
+                return Date.from(java.time.LocalDateTime.parse(String.valueOf(datetime),
+                        DateTimeFormatter.ofPattern("yyyy-MM-dd_HH:mm:ss"))
+                        .atZone(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).toInstant());
+            } catch (Exception ignored) { }
+        }
+        return null;
+    }
+
+    private static final List<String> WEATHER_SENSORS =
+            Arrays.asList("temperature", "relativeHumidity", "rain", "wind", "radiation");
+
+    /**
+     * Latest reading per weather sensor for a group, in one aggregation:
+     * match groupId + sensorId ∈ weather → sort time DESC → group by sensorId
+     * keeping the first (newest) value + time.
+     *
+     * Returns a LinkedHashMap keyed by sensorId in the canonical order. Sensors
+     * with no data are omitted (caller decides how to render missing values).
+     */
+    public Map<String, Reading> getLatestForGroup(String groupId) {
+        Map<String, Reading> ordered = new LinkedHashMap<>();
+        for (String sensor : WEATHER_SENSORS) {
+            List<SensorValue> history = getGroupHistory(groupId, sensor);
+            if (history != null && !history.isEmpty()) {
+                SensorValue latest = history.get(0);
+                ordered.put(sensor, new Reading(latest.getValue(), latest.getTime()));
+            }
+        }
+        return ordered;
+    }
+
+    public static class Reading {
+        public Double value;
+        public Date time;
+
+        public Reading() {}
+        public Reading(Double value, Date time) { this.value = value; this.time = time; }
+    }
+
     /**
      * Gom dữ liệu cảm biến theo từng giờ: bucket time xuống đầu giờ, lấy trung bình
      * mỗi loại sensor trong cùng 1 giờ, rồi trả về 1 hàng / 1 giờ. Dùng cho mô hình

@@ -30,7 +30,7 @@ public class IrrigationScheduleService {
     private long retryIntervalSeconds;
 
     /** Gửi lại lệnh tắt tối đa trong bao lâu (giây) trước khi báo chưa xác nhận. */
-    @Value("${mqtt.operation.stop-retry-max-seconds:60}")
+    @Value("${mqtt.operation.stop-retry-max-seconds:120}")
     private long stopRetryMaxSeconds;
 
     @Autowired
@@ -267,12 +267,47 @@ public class IrrigationScheduleService {
         return persist(s);
     }
 
+    /**
+     * Lịch RUNNING đã hết thời lượng (ruộng OPERATION): tự gửi OFF cùng ID với lệnh ON.
+     * Việc gửi lại và hết hạn chờ ACK do processStop() xử lý.
+     */
+    public synchronized void closeOnExpiry(String id) {
+        IrrigationSchedule s = scheduleRepository.findById(id).orElse(null);
+        if (s == null || s.getStatus() != Status.RUNNING || s.getStopRequestedAt() != null) return;
+
+        Field field = fieldMongoRepository.findById(s.getFieldId()).orElse(null);
+        if (field != null && "SIMULATION".equalsIgnoreCase(field.getMode())) {
+            markDoneAndRecord(id);
+            return;
+        }
+
+        Date now = new Date();
+        s.setStopRequestedAt(now);
+        s.setLastStopSentAt(now);
+        s.setStopAttempts(1);
+        s.setUpdatedAt(now);
+        try {
+            commandPublisher.publishClose(s);
+        } catch (Exception e) {
+            log.warn("OFF khi hết giờ {} lỗi, sẽ gửi lại: {}", id, e.getMessage());
+        }
+        persist(s);
+    }
+
+    private boolean durationElapsed(IrrigationSchedule s) {
+        return s.getStartedAt() != null && s.getDurationSeconds() != null
+                && System.currentTimeMillis() >= s.getStartedAt().getTime() + (long) (s.getDurationSeconds() * 1000);
+    }
+
     /** Ghi nhận đã dừng: tính lượng nước theo thời gian tưới thực tế, DONE, ghi history. */
     private IrrigationSchedule finalizeStop(IrrigationSchedule s) {
         Field field = fieldMongoRepository.findById(s.getFieldId()).orElse(null);
         Date now = new Date();
         double elapsedSec = s.getStartedAt() != null
                 ? Math.max(0.0, (now.getTime() - s.getStartedAt().getTime()) / 1000.0) : 0.0;
+        if (s.getDurationSeconds() != null) {
+            elapsedSec = Math.min(elapsedSec, s.getDurationSeconds());
+        }
         Double amountMm = computeAmountMm(field, elapsedSec);
 
         s.setStatus(Status.DONE);
@@ -410,6 +445,13 @@ public class IrrigationScheduleService {
 
         long nowMs = System.currentTimeMillis();
         if (nowMs - s.getStopRequestedAt().getTime() >= stopRetryMaxSeconds * 1000L) {
+            if (durationElapsed(s)) {
+                // Đã hết giờ tưới: ESP32 tự tắt, ngừng gửi và kết thúc lịch.
+                s.setPumpStatusDescription("Không nhận được ACK OFF; coi như ESP32 đã tự tắt khi hết giờ");
+                finalizeStop(s);
+                log.warn("Schedule {} → DONE (hết giờ, không có ACK OFF sau {}s)", s.getId(), stopRetryMaxSeconds);
+                return;
+            }
             s.setStatus(Status.UNKNOWN_PUMP_STATUS);
             s.setErrorMessage("Chưa xác nhận bơm đã dừng sau " + stopRetryMaxSeconds + "s");
             s.setUpdatedAt(new Date());

@@ -16,7 +16,7 @@ import java.util.List;
  *  1. lịch PENDING đến hạn  → publish lệnh bật (hoặc mô phỏng / báo bơm bận)
  *  2. lịch SENT             → gửi lại lệnh / kết thúc khi quá duration/2
  *     lịch RUNNING đang dừng → gửi lại lệnh tắt
- *  3. lịch RUNNING hết thời lượng → DONE
+ *  3. lịch RUNNING hết thời lượng → gửi OFF (SIMULATION: DONE ngay)
  * Toàn bộ logic trạng thái nằm trong IrrigationScheduleService (synchronized).
  */
 @Component
@@ -73,8 +73,8 @@ public class IrrigationScheduleScheduler {
             long finishMs = s.getStartedAt().getTime() + (long) (s.getDurationSeconds() * 1000);
             if (nowMs < finishMs) continue;
 
-            scheduleService.markDoneAndRecord(s.getId());
-            log.info("Schedule {} RUNNING → DONE (startedAt + duration elapsed)", s.getId());
+            // SIMULATION: DONE ngay. OPERATION: gửi OFF và chờ ACK.
+            scheduleService.closeOnExpiry(s.getId());
         }
     }
 }
