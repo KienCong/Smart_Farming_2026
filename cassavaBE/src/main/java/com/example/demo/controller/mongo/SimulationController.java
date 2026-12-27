@@ -3,9 +3,11 @@ package com.example.demo.controller.mongo;
 
 import com.example.demo.entity.MongoEntity.Field;
 import com.example.demo.entity.MongoEntity.FieldSimulationResult;
+import com.example.demo.entity.MongoEntity.IrrigationHistory;
 import com.example.demo.entity.SimulationSample;
 import com.example.demo.repositories.mongo.FieldMongoRepository;
 import com.example.demo.repositories.mongo.FieldSimulationResultRepository;
+import com.example.demo.repositories.mongo.IrrigationHistoryRepository;
 import com.example.demo.service.Mongo.FieldSimulator;
 
 import org.apache.poi.ss.usermodel.Cell;
@@ -48,6 +50,9 @@ public class SimulationController {
 
    @Autowired
    private FieldMongoRepository fieldMongoRepository;
+
+   @Autowired
+   private IrrigationHistoryRepository irrigationHistoryRepository;
 
     // API: GET http://localhost:8081/simulation/run?fieldId=fieldTest
     @GetMapping("/run")
@@ -274,16 +279,29 @@ public class SimulationController {
         }
     }
         // Lấy kết quả đã lưu của vụ (cùng logic với /chart)
-    private List<FieldSimulationResult> loadResults(String fieldId, String cropStartTime) {
-        Date crop = (cropStartTime == null || cropStartTime.isBlank())
-                ? null
-                : Date.from(Instant.parse(cropStartTime));
-
-        if (crop == null) {
-            Field field = fieldMongoRepository.findById(fieldId).orElse(null);
-            if (field != null) crop = field.getStartTime();
+    private Date resolveCrop(String fieldId, String cropStartTime) {
+        if (cropStartTime != null && !cropStartTime.isBlank()) {
+            return Date.from(Instant.parse(cropStartTime));
         }
+        return fieldMongoRepository.findById(fieldId).map(Field::getStartTime).orElse(null);
+    }
 
+    /** Lịch sử tưới đã lưu của đúng vụ đang xuất, theo thứ tự thời gian tăng dần. */
+    private List<com.example.demo.entity.HistoryIrrigation> loadIrrigation(String fieldId, Date crop) {
+        List<IrrigationHistory> saved = crop != null
+                ? irrigationHistoryRepository.findByFieldIdAndCropStartTimeOrderByTimeDesc(fieldId, crop)
+                : irrigationHistoryRepository.findByFieldIdOrderByTimeDesc(fieldId);
+        List<com.example.demo.entity.HistoryIrrigation> result = new ArrayList<>();
+        for (int i = saved.size() - 1; i >= 0; i--) {
+            IrrigationHistory h = saved.get(i);
+            if (h.getAmount() == null || h.getDuration() == null) continue;
+            result.add(new com.example.demo.entity.HistoryIrrigation(
+                    h.getTime(), h.getUserName(), h.getAmount(), h.getDuration()));
+        }
+        return result;
+    }
+
+    private List<FieldSimulationResult> loadResults(String fieldId, Date crop) {
         return crop != null
                 ? simulationResultRepository.findByFieldIdAndCropStartTimeOrderByTimeAsc(fieldId, crop)
                 : simulationResultRepository.findByFieldIdOrderByTimeAsc(fieldId);
@@ -295,12 +313,13 @@ public class SimulationController {
             @RequestParam String fieldId,
             @RequestParam(required = false) String cropStartTime) {
         try {
-            List<FieldSimulationResult> data = loadResults(fieldId, cropStartTime);
+            Date crop = resolveCrop(fieldId, cropStartTime);
+            List<FieldSimulationResult> data = loadResults(fieldId, crop);
             if (data.isEmpty()) {
                 return ResponseEntity.status(404).body("Chưa có kết quả mô phỏng để xuất");
             }
 
-            byte[] file = buildResultWorkbook(data, null);
+            byte[] file = buildResultWorkbook(data, loadIrrigation(fieldId, crop));
 
             return ResponseEntity.ok()
                     .header(HttpHeaders.CONTENT_DISPOSITION,

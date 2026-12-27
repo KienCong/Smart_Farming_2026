@@ -73,6 +73,7 @@ public class Field {
     private final List<List<StepSample>> samplesByPeriod = new ArrayList<>();
     private String simulationStartTime;
     private static final DateTimeFormatter SAMPLE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    private static final double ONE_SECOND = 1.0 / 86400; // ngày
     double _autoIrrigateTime = -1;
     public List<List<Double>> _results = new ArrayList<>();
 
@@ -88,6 +89,17 @@ public class Field {
         this.numberOfHoles = 8;
         this.autoIrrigation = true;
     }
+
+    /** Thời gian mô phỏng (ngày) → phút, làm tròn để khử sai số cộng dồn của số thực. */
+    private static long toMinutes(double t) {
+        return Math.round(t * 1440);
+    }
+
+    /** Giờ tưới theo lịch thật: ngày baseDate ứng với DOY baseDoy của mô phỏng. */
+    public static String irrigationTime(double simulationT, LocalDate baseDate, int baseDoy) {
+        return baseDate.atStartOfDay().plusMinutes(toMinutes(simulationT - baseDoy)).format(SAMPLE_TIME);
+    }
+
     public static double relTheta(double th) {
         return lim((th - _thr) / (_ths - _thr), 0, 1);
     }
@@ -627,15 +639,17 @@ public class Field {
 
                 // Auto-irrigation controller: morning (06:00-07:00) or afternoon (16:00-17:00),
                 // soil moisture below threshold, and no irrigation already done this session.
-                double currentHour = (t % 1.0) * 24.0;
+                // t là tổng dồn của nhiều bước 1/24 ngày nên 16:00 có thể thành 15:59:59,99...; làm tròn về phút trước khi so.
+                double currentHour = Math.floorMod(toMinutes(t), 1440L) / 60.0;
                 boolean isMorning = (currentHour >= 6.0 && currentHour < 7.0);
                 boolean isAfternoon = (currentHour >= 16.0 && currentHour < 17.0);
                 boolean hasIrrigatedSession = (t - _autoIrrigateTime) < 0.5;
 
-                if (!hasIrrigatedSession && (isMorning || isAfternoon) && currentThEquiv < _fcthresold) {
+                if (this.autoIrrigation && !hasIrrigatedSession && (isMorning || isAfternoon) && currentThEquiv < _fcthresold) {
                     _autoIrrigateTime = t;
 
-                    int doyInt = (int) Math.floor(t);
+                    long totalMinutes = toMinutes(t);
+                    int doyInt = (int) (totalMinutes / 1440);
               //      int year = 2024 + (doyInt - 1) / 365;
               //      int dayOfYear = (doyInt - 1) % 365 + 1;
               //      LocalDate date = LocalDate.ofYearDay(year, dayOfYear);
@@ -656,9 +670,8 @@ public class Field {
                     // Xử lý năm nhuận (nếu startYear là năm nhuận và dayOfYear sinh ra lỗi)
                     // LocalDate sẽ tự động ánh xạ chính xác
                     LocalDate date = LocalDate.ofYearDay(year, dayOfYear);
-                    double fractionDay = t - Math.floor(t);
-                    int hours = (int) (fractionDay * 24);
-                    int minutes = (int) ((fractionDay * 24 - hours) * 60);
+                    int hours = (int) (totalMinutes % 1440 / 60);
+                    int minutes = (int) (totalMinutes % 60);
                     String timeStr = String.format("%s %02d:%02d:00", date.toString(), hours, minutes);
 
                     HistoryIrrigation history = new HistoryIrrigation();
@@ -671,10 +684,12 @@ public class Field {
                     this.listHistory.add(history);
                 }
 
+                // Chỉ tưới phần thời gian còn lại của lần tưới nằm trong bước này, để tổng lượng nước đi vào mô hình
+                // đúng bằng `amount` ghi trong lịch sử. Phần dư do sai số làm tròn (dưới 1 giây) coi như đã tưới xong.
                 double irrigationFlux = 0.0;
-                double irrigationDurationDays = _autoIrrigationDuration;
-                if (t < _autoIrrigateTime + irrigationDurationDays) {
-                    irrigationFlux = _IrrigationRate;
+                double remainingDays = _autoIrrigateTime + _autoIrrigationDuration - t;
+                if (_autoIrrigateTime >= 0 && remainingDays > ONE_SECOND) {
+                    irrigationFlux = _IrrigationRate * Math.min(1.0, remainingDays / wddt);
                 }
 
                 double rainFromFile = 0.0;

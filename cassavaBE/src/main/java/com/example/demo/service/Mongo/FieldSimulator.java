@@ -239,12 +239,7 @@ public class FieldSimulator {
         // Sửa lại ngày/giờ của lịch sử tưới theo ngày thật của file (cùng công thức saveIrrigationHistory)
         for (com.example.demo.entity.HistoryIrrigation h : field.listHistory) {
             double tRaw = h.getSimulationT() != null ? h.getSimulationT() : 0.0;
-            int dayOffset = (int) Math.floor(tRaw);
-            LocalDate correctedDate = baseDate.plusDays(dayOffset - baseDoy);
-            double fractionDay = tRaw - Math.floor(tRaw);
-            int hours = (int) (fractionDay * 24);
-            int minutes = (int) ((fractionDay * 24 - hours) * 60);
-            h.setTime(String.format("%s %02d:%02d:00", correctedDate, hours, minutes));
+            h.setTime(Field.irrigationTime(tRaw, baseDate, baseDoy));
         }
         Map<String, Object> result = new HashMap<>();
         result.put("dataPoints", Field._weatherData.size());
@@ -275,12 +270,7 @@ public class FieldSimulator {
             // simulation_result uses. Field.java's `time` string is a fake-2024 calendar
             // that loses information past day 365 and on leap-year boundaries; do not parse it.
             double tRaw = h.getSimulationT() != null ? h.getSimulationT() : 0.0;
-            int dayOffset = (int) Math.floor(tRaw);
-            LocalDate correctedDate = baseDate.plusDays(dayOffset - baseDoy);
-            double fractionDay = tRaw - Math.floor(tRaw);
-            int hours = (int) (fractionDay * 24);
-            int minutes = (int) ((fractionDay * 24 - hours) * 60);
-            String correctedTime = String.format("%s %02d:%02d:00", correctedDate, hours, minutes);
+            String correctedTime = Field.irrigationTime(tRaw, baseDate, baseDoy);
 
             toSave.add(new IrrigationHistory(fieldId, cropStartTime, correctedTime, h.getUserName(), amountMm, duration));
         }
